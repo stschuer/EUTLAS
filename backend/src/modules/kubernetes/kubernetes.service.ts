@@ -355,6 +355,10 @@ function buildClients(kc: k8s.KubeConfig, dataStorageClass: string): K8sClients 
   };
 }
 
+
+/** How long a backup or restore Job may run, end to end (dump plus off-site upload). */
+export const BACKUP_JOB_TIMEOUT_MS = 4 * 60 * 60 * 1000;
+
 @Injectable()
 export class KubernetesService implements OnModuleInit {
   private readonly logger = new Logger(KubernetesService.name);
@@ -2702,7 +2706,7 @@ export class KubernetesService implements OnModuleInit {
       volumeMounts: [{ name: 'backup-storage', mountPath: '/backup' }],
       resources: {
         requests: { cpu: '50m', memory: '64Mi' },
-        limits: { cpu: '250m', memory: '256Mi' },
+        limits: { cpu: '1000m', memory: '256Mi' },
       },
     };
 
@@ -2733,8 +2737,9 @@ export class KubernetesService implements OnModuleInit {
       spec: {
         backoffLimit: 2,
         // Matches waitForJobCompletion's timeout; without it a Job whose image
-        // cannot be pulled sits in ImagePullBackOff forever.
-        activeDeadlineSeconds: 3600,
+        // cannot be pulled sits in ImagePullBackOff forever. Large clusters
+        // need far more than an hour: a 28 GB dump alone took 34 minutes.
+        activeDeadlineSeconds: BACKUP_JOB_TIMEOUT_MS / 1000,
         ttlSecondsAfterFinished: 3600,
         template: { spec: podSpec },
       },
@@ -3045,7 +3050,7 @@ export class KubernetesService implements OnModuleInit {
   private async waitForJobCompletion(
     namespace: string,
     jobName: string,
-    timeoutMs = 60 * 60 * 1000,
+    timeoutMs = BACKUP_JOB_TIMEOUT_MS,
     pollIntervalMs = 5000,
   ): Promise<void> {
     const deadline = Date.now() + timeoutMs;
