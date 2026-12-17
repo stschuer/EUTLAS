@@ -1,7 +1,10 @@
 import { MONGODB_SEARCH_RESOURCES, PLAN_RESOURCES } from './kubernetes.service';
 import { PLAN_SERVER_TYPES } from '../hetzner/hetzner-provisioner.service';
-import { CLUSTER_PLANS } from '../../../../shared/src/constants/plans';
 import { marksClusterFailed } from '../jobs/job-processor.service';
+
+// RAM each plan is sold with (shared/src/constants/plans.ts, ramMB). Not
+// imported: a path outside src/ would move the build output out of dist/.
+const SOLD_RAM_MB: Record<string, number> = { MEDIUM: 2048, LARGE: 4096, XLARGE: 8192 };
 
 // Hetzner server types the sized plans run on (RAM GiB, vCPUs).
 const SERVER_CAPACITY: Record<string, { ramGi: number; vcpu: number }> = {
@@ -24,7 +27,7 @@ describe.each(['MEDIUM', 'LARGE', 'XLARGE'])('%s plan sizing', (plan) => {
   const server = SERVER_CAPACITY[PLAN_SERVER_TYPES[plan]];
 
   it('gives each member the RAM the plan is sold with', () => {
-    expect(gi(member.memoryLimit) * 1024).toBe(CLUSTER_PLANS[plan].ramMB);
+    expect(gi(member.memoryLimit) * 1024).toBe(SOLD_RAM_MB[plan]);
   });
 
   it('fits every member and the search companion on the plan’s server, at their limits', () => {
