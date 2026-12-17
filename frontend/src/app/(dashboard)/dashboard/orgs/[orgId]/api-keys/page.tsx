@@ -375,8 +375,14 @@ export default function ApiKeysPage() {
       {/* API Keys List */}
       {apiKeys && apiKeys.length > 0 ? (
         <div className="space-y-4">
-          {apiKeys.map((apiKey) => (
-            <Card key={apiKey.id} className={!apiKey.isActive ? 'opacity-60' : ''}>
+          {apiKeys.map((apiKey) => {
+            // The backend rejects a key once expiresAt has passed, so show it.
+            const expiresAt = apiKey.expiresAt ? new Date(apiKey.expiresAt) : null;
+            const isExpired = !!expiresAt && expiresAt.getTime() <= Date.now();
+            const expiresSoon =
+              !!expiresAt && !isExpired && expiresAt.getTime() - Date.now() < 7 * 24 * 60 * 60 * 1000;
+            return (
+            <Card key={apiKey.id} className={!apiKey.isActive || isExpired ? 'opacity-60' : ''}>
               <CardContent className="p-4">
                 <div className="flex items-start justify-between">
                   <div className="flex items-start gap-4">
@@ -388,6 +394,12 @@ export default function ApiKeysPage() {
                         {apiKey.name}
                         {!apiKey.isActive && (
                           <Badge variant="secondary">Disabled</Badge>
+                        )}
+                        {isExpired && <Badge variant="destructive">Expired</Badge>}
+                        {expiresSoon && (
+                          <Badge variant="outline" className="border-amber-500 text-amber-600">
+                            Expires soon
+                          </Badge>
                         )}
                       </div>
                       <div className="text-sm text-muted-foreground font-mono">
@@ -411,6 +423,14 @@ export default function ApiKeysPage() {
                           <> • Last used {new Date(apiKey.lastUsedAt).toLocaleDateString()}</>
                         )}
                         {apiKey.usageCount > 0 && <> • {apiKey.usageCount} requests</>}
+                        {' • '}
+                        {expiresAt ? (
+                          <span className={isExpired ? 'text-destructive' : expiresSoon ? 'text-amber-600' : ''}>
+                            {isExpired ? 'Expired' : 'Expires'} {expiresAt.toLocaleDateString()}
+                          </span>
+                        ) : (
+                          'Never expires'
+                        )}
                       </div>
                     </div>
                   </div>
@@ -438,7 +458,8 @@ export default function ApiKeysPage() {
                 </div>
               </CardContent>
             </Card>
-          ))}
+            );
+          })}
         </div>
       ) : (
         <EmptyState
