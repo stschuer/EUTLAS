@@ -71,6 +71,13 @@ const availableScopes = [
   { scope: 'members:write', description: 'Invite and manage members' },
 ];
 
+const PLATFORM_ADMIN_SCOPE = {
+  scope: 'platform:admin',
+  description: 'Admin API across all organizations (global admins only, expires within 30 days)',
+};
+// The backend refuses platform:admin keys that live longer than 30 days.
+const PLATFORM_KEY_MAX_DAYS = 30;
+
 export default function ApiKeysPage() {
   const params = useParams();
   const orgId = params.orgId as string;
@@ -99,6 +106,15 @@ export default function ApiKeysPage() {
     },
   });
 
+  // Only global admins may create platform:admin keys; /admin/stats answers 403 for everyone else.
+  const { data: isGlobalAdmin } = useQuery({
+    queryKey: ['is-global-admin'],
+    queryFn: async () => (await apiClient.get('/admin/stats')).success === true,
+    staleTime: 5 * 60 * 1000,
+  });
+  const scopeOptions = isGlobalAdmin ? [...availableScopes, PLATFORM_ADMIN_SCOPE] : availableScopes;
+  const wantsPlatformKey = newKey.scopes.includes(PLATFORM_ADMIN_SCOPE.scope);
+
   // Create API key mutation
   const createMutation = useMutation({
     mutationFn: async (data: typeof newKey) => {
@@ -107,7 +123,11 @@ export default function ApiKeysPage() {
         description: data.description,
         scopes: data.scopes,
       };
-      if (data.expiry !== 'never') {
+      if (data.scopes.includes(PLATFORM_ADMIN_SCOPE.scope)) {
+        // A few minutes under the cap, so clock skew never pushes it past the backend's limit.
+        const days = data.expiry === 'never' ? PLATFORM_KEY_MAX_DAYS : Math.min(parseInt(data.expiry, 10), PLATFORM_KEY_MAX_DAYS);
+        payload.expiresAt = new Date(Date.now() + days * 24 * 60 * 60 * 1000 - 5 * 60 * 1000).toISOString();
+      } else if (data.expiry !== 'never') {
         const days = parseInt(data.expiry, 10);
         const expiresAt = new Date();
         expiresAt.setDate(expiresAt.getDate() + days);
@@ -259,7 +279,7 @@ export default function ApiKeysPage() {
             <div className="space-y-2">
               <Label>Permissions</Label>
               <div className="grid gap-2 max-h-[200px] overflow-y-auto border rounded-md p-3">
-                {availableScopes.map((item) => (
+                {scopeOptions.map((item) => (
                   <div key={item.scope} className="flex items-start gap-2">
                     <Checkbox
                       id={item.scope}
@@ -278,7 +298,8 @@ export default function ApiKeysPage() {
               <Label htmlFor="expiry">Expiration</Label>
               <select
                 id="expiry"
-                value={newKey.expiry}
+                value={wantsPlatformKey ? String(PLATFORM_KEY_MAX_DAYS) : newKey.expiry}
+                disabled={wantsPlatformKey}
                 onChange={(e) => setNewKey({ ...newKey, expiry: e.target.value })}
                 className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
@@ -289,6 +310,11 @@ export default function ApiKeysPage() {
                 <option value="365">1 year</option>
                 <option value="never">No expiration</option>
               </select>
+              {wantsPlatformKey && (
+                <p className="text-xs text-muted-foreground">
+                  platform:admin keys always expire after {PLATFORM_KEY_MAX_DAYS} days.
+                </p>
+              )}
             </div>
             <div className="flex justify-end gap-2">
               <Button type="button" variant="outline" onClick={() => setShowCreateDialog(false)}>
