@@ -172,6 +172,11 @@ export function registerAdminTools(server: McpServer, api: Api) {
   t("eutlas_admin_fail_job", "Mark a stuck job as failed without retry.",
     { jobId: z.string(), reason: z.string().optional() }, (a) => ["POST", `/admin/jobs/${a.jobId}/fail`, { reason: a.reason }]);
 
+  t("eutlas_admin_reconcile_cluster",
+    "Reset a cluster marked 'failed' whose replica set is actually Running (re-enables backups, resize, TLS). reapplyPlan=true also re-applies the current plan's CPU/RAM/cache (rolling restart of the members).",
+    { clusterId: cluster, reapplyPlan: z.boolean().optional() },
+    (a) => ["POST", `/admin/clusters/${a.clusterId}/reconcile`, { reapplyPlan: a.reapplyPlan }]);
+
   t("eutlas_admin_create_project", "Create a project in an organization.",
     { orgId: z.string().describe("Organization id"), name: z.string().min(1).max(100), description: z.string().max(500).optional() },
     ({ orgId, ...body }) => ["POST", `/orgs/${orgId}/projects`, body]);

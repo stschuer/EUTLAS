@@ -39,6 +39,12 @@ export class AdminOpsController {
     return { success: true, data: await this.adminOps.listJobs({ status, clusterId, limit: limit ? Number(limit) : undefined }) };
   }
 
+  @Post('clusters/:clusterId/reconcile')
+  @ApiOperation({ summary: "Reset a 'failed' cluster whose replica set runs; optionally reapply its plan's resources" })
+  async reconcileCluster(@Param('clusterId') clusterId: string, @Body() body: { reapplyPlan?: boolean }) {
+    return { success: true, data: await this.adminOps.reconcileCluster(clusterId, { reapplyPlan: body?.reapplyPlan === true }) };
+  }
+
   @Post('jobs/:jobId/retry')
   @ApiOperation({ summary: 'Re-queue a failed or stuck job' })
   async retryJob(@Param('jobId') jobId: string) {

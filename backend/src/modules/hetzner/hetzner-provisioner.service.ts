@@ -12,7 +12,7 @@ import { PLAN_NAMESPACE_STORAGE_QUOTA, PLAN_RESOURCES } from '../kubernetes/kube
 // Hetzner deprecated the old Intel cx22/cx32/cx31/cx41/cx51 line in 2026-Q1;
 // these mappings use the successor Intel (cx23/cx33/cx43/cx53) and AMD
 // dedicated (ccx*) families. Prices as of 2026-04 (gross, excl. VAT).
-const PLAN_SERVER_TYPES: Record<string, string> = {
+export const PLAN_SERVER_TYPES: Record<string, string> = {
   DEV:          'cx23',   // 2 vCPU Intel shared, 4 GB RAM,  40 GB SSD  (~€4.75/mo)
   SMALL:        'cx23',   // 2 vCPU Intel shared, 4 GB RAM,  40 GB SSD  (~€4.75/mo)
   MEDIUM:       'cx33',   // 4 vCPU Intel shared, 8 GB RAM,  80 GB SSD  (~€7.72/mo)

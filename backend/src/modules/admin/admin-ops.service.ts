@@ -1,4 +1,4 @@
-import { Inject, Injectable, NotFoundException, forwardRef } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, Logger, NotFoundException, forwardRef } from '@nestjs/common';
 import { InjectConnection } from '@nestjs/mongoose';
 import { MongoClient } from 'mongodb';
 import { Connection, Types } from 'mongoose';
@@ -16,6 +16,8 @@ const BACKUP_STALE_HOURS = 26;
  */
 @Injectable()
 export class AdminOpsService {
+  private readonly logger = new Logger(AdminOpsService.name);
+
   constructor(
     @InjectConnection() private readonly connection: Connection,
     private readonly kubernetesService: KubernetesService,
@@ -63,7 +65,7 @@ export class AdminOpsService {
 
   async diagnostics(): Promise<
     PlatformDiagnostics & {
-      backups: Array<{ clusterId: string; clusterName: string; lastCompletedAt?: Date; lastSizeBytes?: number; stale: boolean; lastError?: string }>;
+      backups: Array<{ clusterId: string; clusterName: string; clusterStatus: string; lastCompletedAt?: Date; lastSizeBytes?: number; stale: boolean; lastError?: string }>;
       stuckJobs: Array<{ id: string; type: string; status: string; targetClusterId?: string; ageMinutes: number }>;
     }
   > {
@@ -72,7 +74,9 @@ export class AdminOpsService {
 
     const clusters = await this.connection
       .collection('clusters')
-      .find({ status: { $in: ['ready', 'degraded'] } }, { projection: { name: 1 } })
+      // 'failed' included: a cluster stuck in failed gets no scheduled backups,
+      // which is exactly what this report has to surface.
+      .find({ status: { $in: ['ready', 'degraded', 'failed'] } }, { projection: { name: 1, status: 1 } })
       .toArray();
     const enabled = new Set(
       (await this.connection.collection('backuppolicies').find({ isEnabled: true }, { projection: { clusterId: 1 } }).toArray())
@@ -98,6 +102,7 @@ export class AdminOpsService {
         return {
           clusterId: cluster._id.toString(),
           clusterName: cluster.name,
+          clusterStatus: cluster.status,
           lastCompletedAt,
           lastSizeBytes: completed?.sizeBytes,
           stale,
@@ -205,6 +210,53 @@ export class AdminOpsService {
     const job = await this.jobsService.retryJob(jobId);
     if (!job) throw new NotFoundException('Job not found');
     return withoutPayload(job);
+  }
+
+  /**
+   * Brings a cluster's recorded status back in line with what actually runs:
+   * a 'failed' cluster whose replica set is Running is set to 'ready'.
+   * With reapplyPlan, its current plan's resources are applied again (a
+   * same-plan resize), e.g. after the plan's sizing changed.
+   */
+  async reconcileCluster(clusterId: string, opts: { reapplyPlan?: boolean } = {}) {
+    const clusters = this.connection.collection('clusters');
+    const cluster = await clusters.findOne({ _id: { $in: idVariants(clusterId) as any[] } });
+    if (!cluster) throw new NotFoundException('Cluster not found');
+    const projectId = cluster.projectId.toString();
+    const previousStatus: string = cluster.status;
+
+    const live = await this.kubernetesService.getClusterStatus(clusterId, projectId);
+    const running = live.ready && live.phase === 'Running';
+    let status = previousStatus;
+
+    if (previousStatus === 'failed') {
+      if (!running) {
+        throw new BadRequestException(`Replica set is ${live.phase} (${live.readyReplicas}/${live.replicas} ready); leaving the cluster failed`);
+      }
+      status = 'ready';
+      await clusters.updateOne({ _id: cluster._id }, { $set: { status, updatedAt: new Date() }, $unset: { failureReason: '' } });
+      this.logger.log(`Cluster ${clusterId}: failed → ready (replica set Running, ${live.readyReplicas}/${live.replicas})`);
+    }
+
+    let resizeJobId: string | undefined;
+    if (opts.reapplyPlan) {
+      if (!['ready', 'degraded'].includes(status)) {
+        throw new BadRequestException(`Cluster is ${status}; the plan can only be reapplied on a ready cluster`);
+      }
+      status = 'updating';
+      await clusters.updateOne({ _id: cluster._id }, { $set: { status, previousPlan: cluster.plan, updatedAt: new Date() } });
+      const job: any = await this.jobsService.createJob({
+        type: 'RESIZE_CLUSTER',
+        targetClusterId: clusterId,
+        targetProjectId: projectId,
+        targetOrgId: cluster.orgId.toString(),
+        payload: { oldPlan: cluster.plan, newPlan: cluster.plan },
+      });
+      resizeJobId = (job._id ?? job.id)?.toString();
+      this.logger.log(`Cluster ${clusterId}: reapplying plan ${cluster.plan} (job ${resizeJobId})`);
+    }
+
+    return { clusterId, plan: cluster.plan, previousStatus, status, live, resizeJobId };
   }
 
   async failJob(jobId: string, reason?: string) {

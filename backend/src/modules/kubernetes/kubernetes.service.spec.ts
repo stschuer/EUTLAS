@@ -85,6 +85,31 @@ describe('KubernetesService cluster routing', () => {
     });
   });
 
+  it('moves the WiredTiger cache along with the memory limit on resize', async () => {
+    service.setDedicatedKubeconfigResolver(async () => undefined);
+    const cr = {
+      metadata: { labels: {} },
+      spec: {
+        members: 3,
+        additionalMongodConfig: { 'storage.wiredTiger.engineConfig.cacheSizeGB': 1, 'net.maxIncomingConnections': 1000 },
+        statefulSet: { spec: { template: { spec: { containers: [{ name: 'mongod', resources: {} }] } } } },
+      },
+    };
+    let replaced: any;
+    (service as any).defaults.customApi = {
+      getNamespacedCustomObject: async () => ({ body: cr }),
+      replaceNamespacedCustomObject: async (...args: any[]) => { replaced = args[5]; return { body: {} }; },
+    };
+
+    await service.resizeMongoCluster({ clusterId: 'x', projectId: 'p', newPlan: 'LARGE', currentPlan: 'LARGE' });
+
+    expect(replaced.spec.statefulSet.spec.template.spec.containers[0].resources.limits.memory).toBe('4Gi');
+    expect(replaced.spec.additionalMongodConfig).toEqual({
+      'storage.wiredTiger.engineConfig.cacheSizeGB': 2,
+      'net.maxIncomingConnections': 1000,
+    });
+  });
+
   it('uses the shared cluster for clusters without a dedicated node', async () => {
     service.setDedicatedKubeconfigResolver(async () => undefined);
 

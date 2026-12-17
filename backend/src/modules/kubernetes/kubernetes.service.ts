@@ -206,9 +206,12 @@ export const PLAN_RESOURCES: Record<string, {
   // Plans aligned with ClusterPlan enum in cluster.schema.ts / create-cluster.dto.ts
   DEV: { cpu: '50m', memory: '128Mi', storage: '1Gi', replicas: 1, cpuLimit: '200m', memoryLimit: '256Mi' },
   SMALL: { cpu: '100m', memory: '256Mi', storage: '5Gi', replicas: 1, cpuLimit: '500m', memoryLimit: '512Mi' },
-  MEDIUM: { cpu: '150m', memory: '512Mi', storage: '10Gi', replicas: 1, cpuLimit: '750m', memoryLimit: '1Gi' },
-  LARGE: { cpu: '250m', memory: '1Gi', storage: '25Gi', replicas: 3, cpuLimit: '1000m', memoryLimit: '2Gi' },
-  XLARGE: { cpu: '500m', memory: '2Gi', storage: '50Gi', replicas: 3, cpuLimit: '2000m', memoryLimit: '4Gi' },
+  // MEDIUM–XLARGE: each member gets the RAM the plan is sold with
+  // (CLUSTER_PLANS.ramMB) as its limit; all members plus the search companion
+  // fit on the plan's own server (see kubernetes.service.spec.ts).
+  MEDIUM: { cpu: '500m', memory: '1536Mi', storage: '10Gi', replicas: 1, cpuLimit: '2000m', memoryLimit: '2Gi' },
+  LARGE: { cpu: '1000m', memory: '3Gi', storage: '25Gi', replicas: 3, cpuLimit: '2000m', memoryLimit: '4Gi' },
+  XLARGE: { cpu: '2000m', memory: '6Gi', storage: '50Gi', replicas: 3, cpuLimit: '4000m', memoryLimit: '8Gi' },
   XXL: { cpu: '1000m', memory: '4Gi', storage: '100Gi', replicas: 3, cpuLimit: '2000m', memoryLimit: '8Gi' },
   XXXL: { cpu: '2000m', memory: '8Gi', storage: '250Gi', replicas: 3, cpuLimit: '4000m', memoryLimit: '16Gi' },
   DEDICATED_L: { cpu: '4000m', memory: '8Gi', storage: '250Gi', replicas: 3, cpuLimit: '8000m', memoryLimit: '16Gi' },
@@ -1861,6 +1864,12 @@ export class KubernetesService implements OnModuleInit {
         current.spec.statefulSet.spec.template.spec.containers[0].resources = {
           requests: { cpu: resources.cpu, memory: resources.memory },
           limits: { cpu: resources.cpuLimit, memory: resources.memoryLimit },
+        };
+        // The cache follows the memory limit; a stale value either wastes the
+        // new memory or, after a downsize, gets mongod OOM-killed.
+        current.spec.additionalMongodConfig = {
+          ...(current.spec.additionalMongodConfig || {}),
+          'storage.wiredTiger.engineConfig.cacheSizeGB': this.cacheSizeGBForPlan(params.newPlan),
         };
 
         await this.customApi.replaceNamespacedCustomObject(

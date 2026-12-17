@@ -16,6 +16,15 @@ import { ClusterTlsService } from '../tls/cluster-tls.service';
 import { JobDocument } from './schemas/job.schema';
 import { MongoClient } from 'mongodb';
 
+/**
+ * Whether a job's final failure means the cluster itself is broken. A backup
+ * only reads from a running cluster: its failure says nothing about the
+ * cluster, and marking the cluster failed would stop every later backup.
+ */
+export function marksClusterFailed(jobType: string): boolean {
+  return jobType !== 'BACKUP_CLUSTER';
+}
+
 @Injectable()
 export class JobProcessorService implements OnModuleInit {
   private readonly logger = new Logger(JobProcessorService.name);
@@ -116,7 +125,7 @@ export class JobProcessorService implements OnModuleInit {
       
       // Update cluster status if this was the last retry
       // `job` is the pending snapshot from before the claim; `claimed` carries the incremented attempts.
-      if (job.targetClusterId && claimed.attempts >= claimed.maxAttempts) {
+      if (job.targetClusterId && claimed.attempts >= claimed.maxAttempts && marksClusterFailed(job.type)) {
         await this.clustersService.updateStatus(job.targetClusterId.toString(), 'failed');
         await this.eventsService.createEvent({
           orgId: job.targetOrgId?.toString() || '',
