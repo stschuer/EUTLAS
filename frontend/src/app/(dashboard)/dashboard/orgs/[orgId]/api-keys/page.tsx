@@ -109,7 +109,9 @@ export default function ApiKeysPage() {
   // Only global admins may create platform:admin keys; /admin/stats answers 403 for everyone else.
   const { data: isGlobalAdmin } = useQuery({
     queryKey: ['is-global-admin'],
-    queryFn: async () => (await apiClient.get('/admin/stats')).success === true,
+    // /admin/stats returns the bare stats object (no `success` field); apiClient
+    // only sets success: false when the request failed.
+    queryFn: async () => (await apiClient.get('/admin/stats')).success !== false,
     staleTime: 5 * 60 * 1000,
   });
   const scopeOptions = isGlobalAdmin ? [...availableScopes, PLATFORM_ADMIN_SCOPE] : availableScopes;
