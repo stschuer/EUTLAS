@@ -2741,7 +2741,7 @@ export class KubernetesService implements OnModuleInit {
     };
 
     const batchApi = this.kc.makeApiClient(k8s.BatchV1Api);
-    await batchApi.createNamespacedJob(namespace, backupJob);
+    if (!(await this.createJobOrResume(batchApi, namespace, backupJob))) return;
 
     this.logger.log(
       `Backup job ${jobName} created${offsiteEnabled ? ' (with off-site upload)' : ''}`,
@@ -2870,7 +2870,7 @@ export class KubernetesService implements OnModuleInit {
     };
 
     const batchApi = this.kc.makeApiClient(k8s.BatchV1Api);
-    await batchApi.createNamespacedJob(namespace, restoreJob);
+    if (!(await this.createJobOrResume(batchApi, namespace, restoreJob))) return;
     
     this.logger.log(`Restore job ${jobName} created (databases: ${params.databases?.join(', ') || 'all'})`);
   }
@@ -3058,7 +3058,11 @@ export class KubernetesService implements OnModuleInit {
         return;
       }
 
-      if (status?.failed && status.failed >= 1) {
+      // A failed pod is not a failed Job: Kubernetes retries up to backoffLimit
+      // (e.g. when the database was briefly unreachable). Only the Job's own
+      // Failed condition is final.
+      const jobFailed = status?.conditions?.some((c) => c.type === 'Failed' && c.status === 'True');
+      if (jobFailed) {
         const reason = await this.getJobFailureReason(namespace, jobName);
         throw new Error(`Job ${jobName} failed: ${reason}`);
       }
@@ -3067,6 +3071,23 @@ export class KubernetesService implements OnModuleInit {
     }
 
     throw new Error(`Job ${jobName} timed out after ${timeoutMs}ms`);
+  }
+
+  /**
+   * Create a backup/restore Job. Job names derive from the backup id, so a
+   * retried control-plane job finds the Job its earlier attempt created: then
+   * wait on that one instead of failing on "already exists" (or, for a
+   * restore, running it twice). Returns false when the Job already existed.
+   */
+  private async createJobOrResume(batchApi: k8s.BatchV1Api, namespace: string, job: k8s.V1Job): Promise<boolean> {
+    try {
+      await batchApi.createNamespacedJob(namespace, job);
+      return true;
+    } catch (error: any) {
+      if ((error?.statusCode ?? error?.response?.statusCode) !== 409) throw error;
+      this.logger.log(`Job ${job.metadata?.name} already exists in ${namespace}; resuming it`);
+      return false;
+    }
   }
 
   private async getJobPodName(namespace: string, jobName: string): Promise<string | null> {
@@ -3081,7 +3102,8 @@ export class KubernetesService implements OnModuleInit {
 
     const pods = response.body.items;
     const succeeded = pods.find((pod) => pod.status?.phase === 'Succeeded');
-    return succeeded?.metadata?.name || pods[0]?.metadata?.name || null;
+    const failed = pods.find((pod) => pod.status?.phase === 'Failed');
+    return succeeded?.metadata?.name || failed?.metadata?.name || pods[0]?.metadata?.name || null;
   }
 
   private async getJobFailureReason(namespace: string, jobName: string): Promise<string> {
@@ -3110,7 +3132,9 @@ export class KubernetesService implements OnModuleInit {
       const tail = logs.body.split('\n').slice(-10).join('\n').trim();
       return tail ? `${containerName}: ${tail}` : terminated?.reason || 'unknown error';
     } catch (error: any) {
-      return error.message || 'unknown error';
+      const statusCode = error?.statusCode ?? error?.response?.statusCode;
+      const reason = error?.body?.message;
+      return [error?.message || 'unknown error', statusCode, reason].filter(Boolean).join(': ');
     }
   }
 

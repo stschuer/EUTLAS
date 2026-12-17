@@ -25,6 +25,19 @@ export function marksClusterFailed(jobType: string): boolean {
   return jobType !== 'BACKUP_CLUSTER';
 }
 
+/**
+ * A Kubernetes API error's message is only "HTTP request failed"; the status
+ * code and the API server's reason sit on the error. Keep them, or a failed
+ * job records nothing anyone can act on.
+ */
+export function describeError(error: any): string {
+  const message: string = error?.message || String(error);
+  const statusCode = error?.statusCode ?? error?.response?.statusCode;
+  const reason = error?.body?.message ?? error?.response?.body?.message;
+  if (!statusCode && !reason) return message;
+  return `${message} (${[statusCode, reason].filter(Boolean).join(': ')})`;
+}
+
 @Injectable()
 export class JobProcessorService implements OnModuleInit {
   private readonly logger = new Logger(JobProcessorService.name);
@@ -120,8 +133,9 @@ export class JobProcessorService implements OnModuleInit {
       await this.jobsService.completeJob(job.id);
       this.logger.log(`Job ${job.id} completed successfully`);
     } catch (error: any) {
-      this.logger.error(`Job ${job.id} failed: ${error.message}`);
-      await this.jobsService.failJob(job.id, error.message);
+      const reason = describeError(error);
+      this.logger.error(`Job ${job.id} failed: ${reason}`);
+      await this.jobsService.failJob(job.id, reason);
       
       // Update cluster status if this was the last retry
       // `job` is the pending snapshot from before the claim; `claimed` carries the incremented attempts.
@@ -133,7 +147,7 @@ export class JobProcessorService implements OnModuleInit {
           clusterId: job.targetClusterId?.toString(),
           type: 'CLUSTER_FAILED',
           severity: 'error',
-          message: `Cluster operation failed: ${error.message}`,
+          message: `Cluster operation failed: ${reason}`,
         });
       }
     }
@@ -440,7 +454,7 @@ export class JobProcessorService implements OnModuleInit {
         metadata: result.metadata,
       });
     } catch (error: any) {
-      await this.backupsService.failBackup(backupId, error.message);
+      await this.backupsService.failBackup(backupId, describeError(error));
       throw error;
     }
   }
@@ -495,7 +509,7 @@ export class JobProcessorService implements OnModuleInit {
         metadata: { backupId },
       });
     } catch (error: any) {
-      await this.backupsService.failRestore(backupId, error.message);
+      await this.backupsService.failRestore(backupId, describeError(error));
       throw error;
     }
   }
